@@ -6,7 +6,7 @@
 
 <p align="center">
   Hold a key, talk, let go. Your words land where you are typing.<br>
-  Local ~50 ms dictation, bot-free meeting notes, Ambient timeline, and Voice DNA on Apple Silicon. Windows dictation beta now available.<br>
+  Local ~50 ms dictation, bot-free meeting notes, Ambient timeline, and Voice DNA on Apple Silicon. Windows dictation beta source is available for testing.<br>
   <strong>Free forever. Never paid. On-device speech recognition.</strong>
 </p>
 
@@ -370,11 +370,11 @@ App code is licensed under Apache License 2.0; see [LICENSE](LICENSE) and [NOTIC
 
 ### Windows beta
 
-A dictation-first **Windows beta** is now available for testing. It keeps Yap's local, push-to-talk flow in a small Windows tray app.
+A dictation-first **Windows beta** is available in this repository for source builds and CI testing. It keeps Yap's local, push-to-talk flow in a small Windows tray app.
 
-[Download the latest Windows beta](https://github.com/xrehpicx/yap/releases?q=windows&expanded=true) · [Read the Windows build guide](windows/README.md)
+[Read the Windows build guide](windows/README.md) · [See Windows beta builds](https://github.com/xrehpicx/yap/actions/workflows/windows-beta.yml)
 
 - Hold **Right Alt** to dictate. Use **F9** or **Ctrl+Shift+Space** when Right Alt conflicts with an AltGr keyboard layout.
-- The beta records 16 kHz mono audio and runs Whisper locally. It recommends the smallest model that fits the PC.
+- The beta records 16 kHz mono audio and runs Whisper locally. It chooses Whisper Base on PCs with 8 GB RAM and Tiny on smaller systems. Small is available for 16 GB PCs.
 - The first Windows beta is focused on dictation. Mac-only Core ML, MLX, meetings, Ambient, and Apple integrations stay on macOS.
 - A real Windows machine is required for final microphone, keyboard-layout, clipboard, and latency checks.

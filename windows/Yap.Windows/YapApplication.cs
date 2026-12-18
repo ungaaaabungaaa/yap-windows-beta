@@ -12,8 +12,8 @@ public sealed class YapApplication : ApplicationContext
     private readonly AudioRecorder recorder = new();
     private readonly WhisperTranscriber transcriber = new();
     private readonly CancellationTokenSource lifetime = new();
-    private string? takePath;
-    private bool downloading;
+    private bool busy;
+    private bool disposed;
 
     public YapApplication()
     {
@@ -37,17 +37,17 @@ public sealed class YapApplication : ApplicationContext
         hotkey.Stopped += () => OnUi(EndTake);
         hotkey.HandsFreeStarted += () => OnUi(() => pill.SetState("Hands-free · listening", Color.FromArgb(255, 115, 64)));
         hotkey.Cancelled += () => OnUi(CancelTake);
+        transcriber.DownloadProgress += fraction => OnUi(() => pill.SetState($"Downloading model… {fraction:P0}", Color.FromArgb(255, 115, 64)));
         hotkey.Start();
-        Application.ApplicationExit += (_, _) => DisposeAll();
-        pill.SetState($"Ready · hold {binding.Text}", Color.FromArgb(44, 44, 48));
+        pill.SetState($"Ready · hold {binding.Text}", Color.White);
     }
 
     private ContextMenuStrip BuildMenu()
     {
-        var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new YapColors()) };
+        var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new YapColors()), ForeColor = Color.White };
         menu.Items.Add("Yap", null, (_, _) => ShowSettings()).Font = new Font("Segoe UI", 10, FontStyle.Bold);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add($"Hold {config.Hotkey.Replace('_', ' ')} to dictate", null, null).Enabled = false;
+        menu.Items.Add($"Hold {bindingText()} to dictate", null, null).Enabled = false;
         menu.Items.Add("Choose model…", null, (_, _) => ShowSettings());
         menu.Items.Add("System check…", null, (_, _) => ShowSystemCheck());
         menu.Items.Add(new ToolStripSeparator());
@@ -55,45 +55,56 @@ public sealed class YapApplication : ApplicationContext
         return menu;
     }
 
-    private void OnUi(Action action) { if (pill.IsDisposed) return; if (pill.InvokeRequired) pill.BeginInvoke(action); else action(); }
+    private string bindingText() => HotkeyBinding.Parse(config.Hotkey).Text;
+
+    private void OnUi(Action action)
+    {
+        if (pill.IsDisposed) return;
+        try { pill.BeginInvoke(action); } catch (InvalidOperationException) { }
+    }
 
     private void BeginTake()
     {
-        if (downloading) { hotkey.Cancel(); return; }
+        if (busy) { hotkey.Cancel(); return; }
         try
         {
             recorder.Start();
-            takePath = null;
             pill.SetState("Listening…", Color.FromArgb(255, 92, 54));
             tray.Text = "Yap — listening";
         }
-        catch (Exception error) { pill.SetState($"Microphone unavailable", Color.Firebrick); tray.Text = "Yap — microphone unavailable"; MessageBox.Show(error.Message, "Yap", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception error) { hotkey.Cancel(); pill.SetState("Microphone unavailable", Color.Firebrick); tray.Text = "Yap — microphone unavailable"; MessageBox.Show(error.Message, "Yap", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     private async void EndTake()
     {
-        if (takePath is not null) return;
-        takePath = recorder.Stop();
-        if (takePath is null) return;
+        if (busy) return;
+        busy = true;
+        string? takePath = null;
         pill.SetState("Thinking…", Color.FromArgb(198, 83, 49));
-        var model = ModelCatalog.Get(config.Model);
-        var warnings = SystemCheck.Warnings(system, model);
-        if (warnings.Count > 0) { pill.SetState("Model needs attention", Color.Firebrick); MessageBox.Show(string.Join("\n", warnings), "Yap model check", MessageBoxButtons.OK, MessageBoxIcon.Warning); CleanupTake(); return; }
         try
         {
-            downloading = true;
+            takePath = await recorder.StopAsync(lifetime.Token);
+            if (takePath is null) { pill.SetState("Ready", Color.White); tray.Text = "Yap — ready"; return; }
+            var model = ModelCatalog.Get(config.Model);
+            var warnings = SystemCheck.Warnings(SystemCheck.Read(), model);
+            if (warnings.Count > 0) { pill.SetState("Model needs attention", Color.Firebrick); MessageBox.Show(string.Join("\n", warnings), "Yap model check", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             await transcriber.EnsureModelAsync(model, lifetime.Token);
             var text = await transcriber.TranscribeAsync(takePath, lifetime.Token);
-            if (!string.IsNullOrWhiteSpace(text)) { TextInserter.Paste(text); AppendHistory(text); }
-            pill.SetState("Ready", Color.FromArgb(44, 44, 48)); tray.Text = "Yap — ready";
+            takePath = null;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                await TextInserter.PasteAsync(text, lifetime.Token);
+                try { AppendHistory(text); } catch { }
+            }
+            pill.SetState("Ready", Color.White); tray.Text = "Yap — ready";
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { pill.SetState("Transcription failed", Color.Firebrick); tray.Text = "Yap — transcription failed"; MessageBox.Show(error.Message, "Yap", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        finally { downloading = false; CleanupTake(); }
+        finally { if (takePath is not null) TryDelete(takePath); busy = false; }
     }
 
-    private void CancelTake() { recorder.Stop(); CleanupTake(); pill.SetState("Ready", Color.FromArgb(44, 44, 48)); tray.Text = "Yap — ready"; }
-    private void CleanupTake() { if (takePath is not null) { try { File.Delete(takePath); } catch { } takePath = null; } }
+    private void CancelTake() { if (busy) return; recorder.StopWithoutTranscription(); pill.SetState("Ready", Color.White); tray.Text = "Yap — ready"; }
+    private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
     private void AppendHistory(string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ModelPaths.History)!);
@@ -114,7 +125,8 @@ public sealed class YapApplication : ApplicationContext
 
     private void DisposeAll()
     {
-        lifetime.Cancel(); hotkey.Dispose(); recorder.Dispose(); transcriber.Dispose(); tray.Visible = false; tray.Dispose(); pill.Dispose();
+        if (disposed) return; disposed = true;
+        lifetime.Cancel(); hotkey.Dispose(); recorder.Dispose(); transcriber.Dispose(); lifetime.Dispose(); tray.Visible = false; tray.Dispose(); pill.Dispose();
     }
 
     protected override void ExitThreadCore() { DisposeAll(); base.ExitThreadCore(); }
@@ -130,18 +142,31 @@ public sealed class YapColors : ProfessionalColorTable
 public sealed class StatusPill : Form
 {
     private readonly Label label = new();
+    private readonly Font labelFont = new("Segoe UI", 9, FontStyle.Regular);
+    protected override bool ShowWithoutActivation => true;
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= 0x08000000 | 0x00000080;
+            return parameters;
+        }
+    }
+
     public StatusPill()
     {
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(31, 31, 35); ForeColor = Color.White; Padding = new Padding(15, 8, 15, 8);
-        label.AutoSize = true; Font = new Font("Segoe UI", 9, FontStyle.Regular); Dock = DockStyle.Fill; TextAlign = ContentAlignment.MiddleCenter;
+        label.AutoSize = false; label.Font = labelFont; label.Dock = DockStyle.Fill; label.TextAlign = ContentAlignment.MiddleCenter;
         Controls.Add(label); Width = 260; Height = 40;
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
         Location = new Point(area.Right - Width - 24, area.Bottom - Height - 24);
-        Region = new Region(RoundedRectangle(new Rectangle(0, 0, Width, Height), 20));
+        using (var path = RoundedRectangle(new Rectangle(0, 0, Width, Height), 20)) Region = new Region(path);
         Show();
     }
-    public void SetState(string text, Color color) { label.Text = text; label.ForeColor = color; label.Font = new Font("Segoe UI", 9, FontStyle.Regular); }
-    protected override void OnPaintBackground(PaintEventArgs e) { using var brush = new SolidBrush(Color.FromArgb(31, 31, 35)); e.Graphics.FillPath(brush, RoundedRectangle(ClientRectangle, 20)); }
+    public void SetState(string text, Color color) { label.Text = text; label.ForeColor = color; }
+    protected override void OnPaintBackground(PaintEventArgs e) { using var brush = new SolidBrush(Color.FromArgb(31, 31, 35)); using var path = RoundedRectangle(ClientRectangle, 20); e.Graphics.FillPath(brush, path); }
     private static GraphicsPath RoundedRectangle(Rectangle bounds, int radius) { var p = new GraphicsPath(); p.AddArc(bounds.X, bounds.Y, radius, radius, 180, 90); p.AddArc(bounds.Right - radius, bounds.Y, radius, radius, 270, 90); p.AddArc(bounds.Right - radius, bounds.Bottom - radius, radius, radius, 0, 90); p.AddArc(bounds.X, bounds.Bottom - radius, radius, radius, 90, 90); p.CloseFigure(); return p; }
+    protected override void Dispose(bool disposing) { if (disposing) labelFont.Dispose(); base.Dispose(disposing); }
 }

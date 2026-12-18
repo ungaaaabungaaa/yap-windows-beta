@@ -7,7 +7,7 @@ This folder contains the Windows beta companion for Yap. It keeps the same fast,
 - Tray app with a small dark Yap status pill.
 - Hold **Right Alt** to record. `F9` and `Ctrl+Shift+Space` are supported fallbacks.
 - Low-level key hook with key-up handling, Escape cancel, a 360 ms double-tap grace window, and hands-free continuation.
-- 16 kHz mono microphone capture through WASAPI/NAudio.
+- WASAPI microphone capture, resampled to 16 kHz mono for Whisper.
 - Local Whisper Tiny, Base, and Small English models. Models are downloaded only when first used and cached in `%LOCALAPPDATA%\\Yap\\models`.
 - System checks for Windows version, RAM, processor count, AVX2, microphone, and model fit.
 - Clipboard paste with the previous clipboard text restored after insertion.
@@ -32,8 +32,18 @@ Fn is not a dependable Windows global key. The beta uses Right Alt because it is
 
 ## Model policy
 
-Yap recommends Base on a Windows PC with at least 8 GB RAM. Tiny is the fallback for 4 GB systems. Small requires 16 GB RAM and AVX2 for acceptable speed. Tiny and Base use the no-AVX runtime so older PCs can still run the beta. A model that fails the system check is never loaded. This avoids a slow or unstable first take.
+Yap recommends Base on a Windows PC with at least 8 GB RAM. Tiny is the fallback for 4 GB systems. The beta ships Whisper.net's accelerated CPU runtime and its no-AVX fallback. Whisper chooses the compatible runtime on the PC. Small requires 16 GB RAM. AVX2 is shown in the system check for diagnostics. A model that fails the system check is never loaded. This avoids a slow or unstable first take.
 
 ## Testing limits
 
 The macOS checkout cannot execute this WinForms binary or validate keyboard hooks. GitHub Actions builds and tests it on `windows-latest`. A real Windows laptop is still required for microphone permissions, keyboard layout, clipboard behavior, and latency feedback before a stable release.
+
+The beta archive keeps the Whisper native runtime beside `Yap.exe` under `runtimes/noavx/win-x64`. Keep that folder when moving the app. The archive keeps both the accelerated and no-AVX runtimes so Whisper can choose the compatible one on each CPU. A Visual C++ 2015–2022 x64 Redistributable may be required on a clean Windows install.
+
+Completed transcripts are kept locally in `%LOCALAPPDATA%\\Yap\\history.jsonl` for recovery. The beta has no telemetry or cloud transcription. Delete this file to remove the local history.
+
+Known Windows limits for this beta:
+
+- The hook and paste path may not cross User Interface Privilege Isolation into an elevated app. Run Yap at the same privilege level as the target app.
+- The beta archive is unsigned. Windows SmartScreen may show a warning until the project has a signed release.
+- Right Alt is avoided on layouts that use AltGr. Use F9 or Ctrl+Shift+Space on those layouts.

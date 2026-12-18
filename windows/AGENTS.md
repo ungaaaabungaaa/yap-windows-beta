@@ -17,7 +17,8 @@ Keep the Windows app focused on fast local dictation. Preserve the same visible 
 
 - Keep model downloads local and optional until first use.
 - Run a system check before loading a model. Check RAM, CPU instruction support, Windows version, and microphone access.
-- Prefer the smallest model that meets the system check. Never load a model after a failed fit check.
+- Recommend Base on 8 GB PCs and Tiny on smaller systems. Small is opt-in for 16 GB PCs. Never load a model after a failed fit check.
+- Ship the accelerated Whisper runtime with the no-AVX fallback. Keep AVX2 as a capability signal and verify both runtime folders in packaging.
 - Do not add a cloud transcription path to the beta.
 - Keep model files under `%LOCALAPPDATA%\\Yap\\models` and use a partial file during downloads.
 
@@ -36,7 +37,7 @@ The Windows beta replaces these Mac-only layers for the first release:
 | Mac | Windows beta |
 | --- | --- |
 | Core Graphics event tap | `SetWindowsHookEx(WH_KEYBOARD_LL)` |
-| AVAudioEngine | NAudio `WasapiCapture` at 16 kHz mono |
+| AVAudioEngine | NAudio `WasapiCapture`, resampled to 16 kHz mono |
 | FluidAudio/Core ML | Whisper.net with local GGML models |
 | Accessibility paste | clipboard + `SendInput(Ctrl+V)` |
 | Menu bar | `NotifyIcon` tray menu |

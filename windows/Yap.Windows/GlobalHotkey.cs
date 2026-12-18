@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace Yap.Windows;
 
@@ -12,26 +13,33 @@ public sealed class GlobalHotkey : IDisposable
     private const int WM_SYSKEYUP = 0x0105;
     private const int HC_ACTION = 0;
     private const uint LLKHF_INJECTED = 0x10;
+    private const int Escape = 0x1B;
     private readonly HotkeyBinding binding;
     private readonly HashSet<int> down = new();
+    private readonly HashSet<int> suppressedDown = new();
     private readonly LowLevelKeyboardProc callback;
+    private readonly object gate = new();
+    private System.Threading.Timer? grace;
     private IntPtr hook;
     private bool capturing;
     private bool handsFree;
     private bool pendingStop;
     private DateTime lastReleaseUtc;
-    private CancellationTokenSource? grace;
+    private DateTime pressStartedUtc;
+    private bool altGrCandidate;
+    private int activationKey;
 
     public event Action? Started;
     public event Action? Stopped;
     public event Action? HandsFreeStarted;
     public event Action? Cancelled;
-    public bool IsCapturing => capturing;
 
     public GlobalHotkey(HotkeyBinding binding)
     {
         this.binding = binding;
         callback = HookCallback;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
     }
 
     public void Start()
@@ -45,73 +53,130 @@ public sealed class GlobalHotkey : IDisposable
 
     public void Cancel()
     {
-        grace?.Cancel();
-        // Cancel is different from release. Do not send the partial take to transcription.
-        capturing = false; handsFree = false; pendingStop = false;
+        lock (gate)
+        {
+            grace?.Dispose(); grace = null;
+            capturing = false; handsFree = false; pendingStop = false;
+            // Keep suppressedDown until matching key-up events arrive.
+        }
         Cancelled?.Invoke();
     }
 
     private IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code == HC_ACTION)
+        if (code != HC_ACTION) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+        var data = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
+        if ((data.Flags & LLKHF_INJECTED) != 0) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+        var message = wParam.ToInt32();
+        var isDown = message is WM_KEYDOWN or WM_SYSKEYDOWN;
+        var isUp = message is WM_KEYUP or WM_SYSKEYUP;
+        if (!isDown && !isUp) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+        var key = (int)data.VkCode;
+        var suppress = false;
+        lock (gate)
         {
-            var data = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
-            var message = wParam.ToInt32();
-            var isDown = message is WM_KEYDOWN or WM_SYSKEYDOWN;
-            var isUp = message is WM_KEYUP or WM_SYSKEYUP;
-            if ((data.Flags & LLKHF_INJECTED) == 0 && (isDown || isUp))
+            if (isDown)
             {
-                if (isDown) down.Add((int)data.VkCode); else down.Remove((int)data.VkCode);
-                var wasCapturing = capturing;
-                HandleTransition(isDown, isUp, (int)data.VkCode);
-                if ((capturing || wasCapturing) && binding.VirtualKeys.Contains((int)data.VkCode)) return (IntPtr)1;
+                var repeat = !down.Add(key);
+                suppress = suppressedDown.Contains(key);
+                if (!repeat) HandleKeyDown(key);
+                suppress = suppress || suppressedDown.Contains(key);
+            }
+            else
+            {
+                down.Remove(key);
+                suppress = suppressedDown.Remove(key);
+                HandleKeyUp(key, suppress);
+            }
+            if (key == Escape && capturing)
+            {
+                suppressedDown.Add(key); suppress = true;
+                capturing = false; handsFree = false; pendingStop = false;
+                grace?.Dispose(); grace = null;
+                Cancelled?.Invoke();
             }
         }
-        return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+        return suppress ? (IntPtr)1 : CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
 
-    private void HandleTransition(bool isDown, bool isUp, int key)
+    private void HandleKeyDown(int key)
     {
-        var matches = binding.VirtualKeys.All(down.Contains);
-        if (isDown && matches)
+        if (key == 0xA2 && binding.PrimaryKey == 0xA5) { altGrCandidate = true; return; }
+        if (key == 0xA5 && altGrCandidate && binding.PrimaryKey == 0xA5)
         {
-            if (handsFree && !pendingStop)
-            {
-                // A fresh tap stops hands-free mode. Escape remains the hard cancel.
-                capturing = false; handsFree = false; Stopped?.Invoke(); return;
-            }
-            if (pendingStop && (DateTime.UtcNow - lastReleaseUtc).TotalMilliseconds <= 360)
-            {
-                grace?.Cancel(); pendingStop = false; handsFree = true;
-                HandsFreeStarted?.Invoke();
-                return;
-            }
-            if (!capturing) { capturing = true; handsFree = false; pendingStop = false; Started?.Invoke(); }
+            // AltGr is reported as LCtrl followed by RAlt. Do not treat the pair as Right Alt.
+            altGrCandidate = false; return;
         }
-        if (isUp && capturing && !handsFree && !matches && binding.VirtualKeys.Contains(key))
+        var matches = binding.Matches(down);
+        if (!matches) return;
+        if (handsFree && !pendingStop)
         {
-            // A short grace supports double-tap hands-free while preserving the final phoneme.
-            pendingStop = true; lastReleaseUtc = DateTime.UtcNow;
-            grace?.Cancel(); grace = new CancellationTokenSource();
-            var token = grace.Token;
-            _ = Task.Run(async () =>
-            {
-                try { await Task.Delay(360, token); } catch { return; }
-                if (token.IsCancellationRequested || !capturing || handsFree) return;
-                capturing = false; pendingStop = false; Stopped?.Invoke();
-            });
+            suppressedDown.Add(key);
+            capturing = false; handsFree = false; Stopped?.Invoke(); return;
         }
-        if (isDown && key == 0x1B && capturing) Cancel();
+        if (pendingStop && (DateTime.UtcNow - lastReleaseUtc).TotalMilliseconds <= 360)
+        {
+            grace?.Dispose(); grace = null; pendingStop = false; handsFree = true; HandsFreeStarted?.Invoke(); return;
+        }
+        if (!capturing)
+        {
+            capturing = true; handsFree = false; pendingStop = false; pressStartedUtc = DateTime.UtcNow;
+            // Suppress only the key that activated the take. Modifier keys that were pressed
+            // before a chord matched keep their normal key-up pair.
+            activationKey = key;
+            suppressedDown.Add(key);
+            Started?.Invoke();
+        }
     }
 
-    public void StopHandsFree() => Cancel();
+    private void HandleKeyUp(int key, bool wasSuppressed)
+    {
+        altGrCandidate = false;
+        if (!capturing || handsFree || key != activationKey || !wasSuppressed) return;
+        var releasedAt = DateTime.UtcNow;
+        if ((releasedAt - pressStartedUtc).TotalMilliseconds > 350)
+        {
+            capturing = false; pendingStop = false; grace?.Dispose(); grace = null; Stopped?.Invoke(); return;
+        }
+        pendingStop = true; lastReleaseUtc = releasedAt;
+        grace?.Dispose();
+        grace = new System.Threading.Timer(_ => FinishGrace(), null, 360, Timeout.Infinite);
+    }
+
+    private void FinishGrace()
+    {
+        lock (gate)
+        {
+            if (!capturing || handsFree || !pendingStop) return;
+            capturing = false; pendingStop = false; grace?.Dispose(); grace = null;
+        }
+        Stopped?.Invoke();
+    }
+
+    private void ResetForSystemTransition()
+    {
+        lock (gate)
+        {
+            down.Clear(); suppressedDown.Clear(); grace?.Dispose(); grace = null;
+            capturing = false; handsFree = false; pendingStop = false;
+        }
+        Cancelled?.Invoke();
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e) => ResetForSystemTransition();
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode is PowerModes.Suspend or PowerModes.Resume) ResetForSystemTransition();
+    }
 
     public void Dispose()
     {
-        grace?.Cancel();
+        SystemEvents.SessionSwitch -= OnSessionSwitch; SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        lock (gate) { grace?.Dispose(); grace = null; down.Clear(); suppressedDown.Clear(); }
         if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
     }
 
+    private static bool IsModifier(int key) => key is 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] private struct KbdLlHookStruct { public uint VkCode; public uint ScanCode; public uint Flags; public uint Time; public UIntPtr ExtraInfo; }
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc callback, IntPtr module, uint threadId);
