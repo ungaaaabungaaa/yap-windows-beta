@@ -344,11 +344,20 @@ struct Config: Codable, Equatable {
     var collabRequireSameRoom = true
     /// Opt-in Always-On Ambient recording (VAD-gated episodes, AirPods HFP protected, local-only).
     var ambientEnabled = false
-    // Independent opt-ins. Disabling the assistant revokes send permission.
+    // Independent opt-ins. Disabling the assistant revokes send & computer-control permissions.
     var lylaEnabled = false {
-        didSet { if !lylaEnabled { lylaAllowSend = false } }
+        didSet {
+            if !lylaEnabled {
+                lylaAllowSend = false
+                lylaComputerControlEnabled = false
+            }
+        }
     }
     var lylaAllowSend = false
+    /// Opt-in fast zero-LLM local computer control for LYLA (T0–T2 + deterministic SafetyGate).
+    var lylaComputerControlEnabled = false
+    /// Delegation mode for LYLA Computer Control (defaults to `.assist`: safe nav/scroll/tile/open run immediately; clicks/typing confirm).
+    var lylaComputerControlMode: LylaControlMode = .assist
     /// Defer background ambient finalization when on battery below 30% or macOS thermal state >= serious.
     var ambientDeferOnBatteryThermal = true
     /// Headphones-On Awareness: spot door knocks, alarms, phone rings, and someone calling your name while Ambient is on.
@@ -490,6 +499,8 @@ struct Config: Codable, Equatable {
         ambientEnabled = decode(Bool.self, forKey: .ambientEnabled, default: ambientEnabled)
         lylaEnabled = decode(Bool.self, forKey: .lylaEnabled, default: false)
         lylaAllowSend = lylaEnabled && decode(Bool.self, forKey: .lylaAllowSend, default: false)
+        lylaComputerControlEnabled = lylaEnabled && decode(Bool.self, forKey: .lylaComputerControlEnabled, default: false)
+        lylaComputerControlMode = decode(LylaControlMode.self, forKey: .lylaComputerControlMode, default: .assist)
         ambientDeferOnBatteryThermal = decode(
             Bool.self, forKey: .ambientDeferOnBatteryThermal, default: ambientDeferOnBatteryThermal)
         ambientSearchTopics = decode(Bool.self, forKey: .ambientSearchTopics, default: false)

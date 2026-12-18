@@ -5,7 +5,7 @@ let package = Package(
     name: "yap-helper",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4")
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.7")
     ],
     targets: [
         .executableTarget(

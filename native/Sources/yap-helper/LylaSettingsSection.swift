@@ -50,6 +50,21 @@ struct LylaSettingsSection: View {
                     Text("Allow voice-confirmed sending")
                     Text("In supported apps, say “Hey Lyla, send message” within 30 seconds of dictating. Check the recipient, then say “Hey Lyla, confirm send” within 8 seconds. “Hey Lyla, cancel” leaves the draft in place.")
                 }
+                Toggle(isOn: Binding(get: { store.config.lylaComputerControlEnabled }, set: { enabled in
+                    store.updateConfig { $0.lylaComputerControlEnabled = enabled }
+                })) {
+                    Text("Computer Control (Beta)")
+                    Text("Zero-LLM local actions: scroll, undo/copy/paste, window tiling, Shortcuts, Raycast deeplinks, and AX button clicks. Blocks password fields and gates risky actions. Press Esc Esc or say “stop” anytime.")
+                }
+                if store.config.lylaComputerControlEnabled {
+                    Picker("Delegation mode", selection: Binding(get: { store.config.lylaComputerControlMode }, set: { mode in
+                        store.updateConfig { $0.lylaComputerControlMode = mode }
+                    })) {
+                        ForEach([LylaControlMode.assist, .review, .background, .drive, .guide, .dryRun]) { mode in
+                            Text("\(mode.displayName) — \(mode.shortDescription)").tag(mode)
+                        }
+                    }
+                }
             }
         } header: {
             Text("LYLA assistant · Beta")

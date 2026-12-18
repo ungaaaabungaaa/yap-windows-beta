@@ -57,6 +57,11 @@ final class LylaCoordinator<Target: LylaTarget>: @unchecked Sendable {
     }
     var runCommand: (EventHook, [EventHook], LylaRunPermit) -> Void = { _, _, _ in }
     var authorizeNarration: @MainActor (EventHook, [EventHook], LylaRunPermit, LylaNarrationStep) async -> Bool = { _, _, _, _ in false }
+    /// Optional opt-in fast local computer control hook (T0–T2 + SafetyGate). Runs only when
+    /// built-in LYLA commands and approved custom commands do not match and no send draft is pending.
+    var handleComputerControl: (@MainActor (String) -> Bool)?
+    /// Called on every LYLA reset so pending computer-control confirmations are immediately invalidated.
+    var onComputerControlReset: (() -> Void)?
     private var permit: LylaRunPermit?
     private let clock: () -> TimeInterval
     private var gate = LylaUtterance()
@@ -100,6 +105,7 @@ final class LylaCoordinator<Target: LylaTarget>: @unchecked Sendable {
         reading = nil
         readingScreen = false
         listenFrom = clock() + 1
+        onComputerControlReset?()
     }
 
     func playbackChanged() {
@@ -293,6 +299,12 @@ final class LylaCoordinator<Target: LylaTarget>: @unchecked Sendable {
                         return
                     }
                 }
+            }
+            if intent == nil, !self.commands.pending, !appOnly, !foregroundOnly,
+               let transcript, !transcript.isEmpty,
+               self.handleComputerControl?(transcript) == true {
+                self.diagnostics.record(.matched)
+                return
             }
             if intent == nil {
                 if transcript?.isEmpty != false { self.diagnostics.record(.failed) }

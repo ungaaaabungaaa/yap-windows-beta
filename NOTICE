@@ -10,6 +10,10 @@ Portions of Yap's audio engine retirement drain and host-time boundary trimming 
 from FluidVoice (https://github.com/altic-dev/FluidVoice), licensed under the MIT License.
 Portions of Yap's event-driven promised pasteboard receipt handling are adapted from Handy
 (https://github.com/cjpais/Handy), licensed under the MIT License.
+Portions of Yap's LYLA computer-control router, push-based Accessibility live cache,
+deterministic safety gate, window manager, macOS bridge, and frame-diff/OCR perception
+modules are adapted from Glide (https://github.com/wrong-nebula/glide),
+Copyright (c) 2026 wrong-nebula, licensed under the MIT License.
 
 Speech models are not distributed with this product. They are downloaded at runtime
 from Hugging Face and are licensed by their authors under CC-BY-4.0:

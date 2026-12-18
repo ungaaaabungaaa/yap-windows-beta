@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let meetingController = MeetingController()
     private let ambientController = AmbientRecordingController()
     private var lylaAssistant: LylaAssistant?
+    private var lylaControlEngine: LylaControlEngine?
     private var ambientSearch: AmbientSearchStream?
     private lazy var meetingSearch = MeetingQuestionSearch { [weak self] in
         guard let self, self.config.meetingQuestionSearch != .off, !self.config.paused,
@@ -1317,7 +1318,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             previous.ambientExcludedApps != normalized.ambientExcludedApps {
             configureAmbientSearch()
         }
-        if previous.lylaEnabled != normalized.lylaEnabled || previous.lylaAllowSend != normalized.lylaAllowSend {
+        if previous.lylaEnabled != normalized.lylaEnabled
+            || previous.lylaAllowSend != normalized.lylaAllowSend
+            || previous.lylaComputerControlEnabled != normalized.lylaComputerControlEnabled
+            || previous.lylaComputerControlMode != normalized.lylaComputerControlMode
+            || previous.ambientExcludedApps != normalized.ambientExcludedApps
+        {
             configureLyla()
         }
         if persist { config.save() }
@@ -4194,12 +4200,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func configureLyla() {
         lylaAssistant?.reset()
         lylaAssistant = nil
+        lylaControlEngine?.stop()
+        lylaControlEngine = nil
         store?.lylaDiagnostics = nil
         guard config.lylaEnabled else {
             connectAmbientListeners()
             return
         }
         Speaker.configureLylaLogging(environment: ProcessInfo.processInfo.environment, enabled: true)
+        if config.lylaComputerControlEnabled {
+            let engine = LylaControlEngine(
+                mode: { [weak self] in self?.config.lylaComputerControlMode ?? .assist },
+                sessionUnlocked: { LylaFocus.unlocked },
+                snapshotProvider: { [weak self] in
+                    let excluded = self?.config.ambientExcludedApps ?? []
+                    return LylaAXLiveCache.shared.snapshotFrontmost(excludedBundleIDs: excluded)
+                },
+                notify: { [weak self] message in self?.hud.flash(symbol: "cursorarrow.click.2", message, for: 3) }
+            )
+            LylaAXLiveCache.shared.updateExcludedBundleIDs(config.ambientExcludedApps)
+            engine.safetyGate.updateExcludedBundleIDs(config.ambientExcludedApps)
+            engine.start()
+            lylaControlEngine = engine
+        }
         let assistant = LylaAssistant(
             speaker: speaker, allowSend: config.lylaAllowSend,
             focus: { [weak self] in
@@ -4222,6 +4245,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         assistant.authorizeNarration = { [weak self] hook, commands, permit, step in
             await self?.lylaEngine.authorizeLylaNarration(hook, matching: commands, permit: permit, step: step) ?? false
+        }
+        if let engine = lylaControlEngine {
+            assistant.handleComputerControl = { [weak engine] transcript in
+                guard let engine else { return false }
+                let mainHeight = NSScreen.screens.first?.frame.height ?? 900
+                let selfFrames = NSApp.windows.filter(\.isVisible).map { win in
+                    let f = win.frame
+                    return LylaScreenRect(
+                        x: f.origin.x,
+                        y: mainHeight - f.origin.y - f.height,
+                        width: f.width,
+                        height: f.height
+                    )
+                }
+                engine.safetyGate.updateOverlayFrames(selfFrames)
+                return engine.handleUtterance(transcript) != nil
+            }
+            assistant.onComputerControlReset = { [weak engine] in
+                engine?.safetyGate.resetTask()
+            }
         }
         lylaAssistant = assistant
         store?.lylaDiagnostics = assistant.diagnostics
