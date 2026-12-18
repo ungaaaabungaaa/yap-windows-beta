@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased · Windows beta
+
+- Added a Windows tray app with a Mac-like Yap status pill and local push-to-talk dictation.
+- Added Right Alt by default, with F9 and Ctrl+Shift+Space fallbacks for AltGr and keyboard-layout conflicts.
+- Added WASAPI capture resampled to 16 kHz mono, clipboard paste, Escape cancel, and double-tap hands-free mode.
+- Added Tiny, Base, and Small local Whisper models with RAM, microphone, and capability checks.
+- Added Windows CI, x64 beta packaging, contributor rules, and a Windows test suite.
+- This beta is dictation-first. Mac-only meetings, Ambient, Core ML, MLX, and Apple integrations remain unavailable on Windows.
+
 ## 0.1.78 · Dec 18, 2026
 
 - **LYLA Computer Control (Beta)** adds opt-in voice computer control, off by default under **Settings → LYLA assistant · Beta**. It pairs a local-first `<5 ms` T0 voice router (scrolling, editing and browser chords, window tiling, chained commands, repeat, app launch, Shortcuts, and `raycast://`) with push-based `AXLiveCache` UI and menu targeting that rejects ambiguous or stale targets.
