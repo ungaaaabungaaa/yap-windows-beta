@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows beta · 0.1.77
+
+- Added a Windows tray app with a Mac-like Yap status pill and local push-to-talk dictation.
+- Added Right Alt by default, with F9 and Ctrl+Shift+Space fallbacks for AltGr and keyboard-layout conflicts.
+- Added WASAPI microphone capture, clipboard paste, Escape cancel, and double-tap hands-free mode.
+- Added Tiny, Base, and Small local Whisper models with RAM and AVX2 checks.
+- Added Windows CI, self-contained x64 beta packaging, contributor rules, and a Windows test suite.
+- This beta is dictation-first. Mac-only meetings, Ambient, Core ML, MLX, and Apple integrations remain unavailable on Windows.
+
+
 ## 0.1.77 · Dec 18, 2026
 
 - **Live search (Beta)** now focuses on short spoken English questions and ranks relevant sentences and evidence more cleanly. Turn on **Also suggest related topics** in Settings → Ambient to include phrases from ordinary conversation.

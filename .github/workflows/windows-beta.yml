@@ -1,0 +1,65 @@
+name: Windows beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to receive the Windows beta zip (for example v0.1.77)
+        required: true
+        type: string
+      prerelease:
+        description: Mark the release as a prerelease
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - 'windows-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build and test Windows beta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore windows/Yap.Windows/Yap.Windows.csproj
+      - name: Test
+        run: dotnet test windows/Yap.Windows.Tests/Yap.Windows.Tests.csproj -c Release --no-restore
+      - name: Publish self-contained x64 beta
+        run: dotnet publish windows/Yap.Windows/Yap.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/Yap-Windows
+      - name: Add beta notes
+        shell: pwsh
+        run: |
+          @'
+          Yap for Windows beta
+
+          This is a dictation-first beta. Hold Right Alt to record. F9 and Ctrl+Shift+Space are available in settings.
+          The app downloads a local Whisper model on first use. See windows/README.md for scope and known limits.
+          '@ | Set-Content dist/Yap-Windows/README.txt
+      - name: Zip beta
+        shell: pwsh
+        run: Compress-Archive -Path dist/Yap-Windows/* -DestinationPath dist/Yap-${{ github.ref_name }}-windows-x64-beta.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-windows-beta
+          path: dist/*-windows-x64-beta.zip
+      - name: Upload to GitHub release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: pwsh
+        run: gh release upload $env:RELEASE_TAG dist/*-windows-x64-beta.zip --clobber
+      - name: Create prerelease for windows tag
+        if: startsWith(github.ref, 'refs/tags/windows-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create ${{ github.ref_name }} dist/*-windows-x64-beta.zip --title "Yap ${{ github.ref_name }} Windows beta" --prerelease --generate-notes

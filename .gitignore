@@ -7,3 +7,8 @@ native/mlx-llm/.swiftpm/
 *.tgz
 __pycache__/
 *.pyc
+
+# Windows/.NET build output
+windows/**/bin/
+windows/**/obj/
+dist/Yap-Windows/

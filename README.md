@@ -6,7 +6,7 @@
 
 <p align="center">
   Hold a key, talk, let go. Your words land where you are typing.<br>
-  Local ~50 ms dictation, bot-free meeting notes, Ambient timeline, and Voice DNA on Apple Silicon.<br>
+  Local ~50 ms dictation, bot-free meeting notes, Ambient timeline, and Voice DNA on Apple Silicon. Windows dictation beta now available.<br>
   <strong>Free forever. Never paid. On-device speech recognition.</strong>
 </p>
 
@@ -26,6 +26,7 @@
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue"></a>
   <img alt="Free forever" src="https://img.shields.io/badge/price-free%20forever-22c55e">
   <img alt="macOS 14+ on Apple Silicon" src="https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20Silicon-lightgrey">
+  <img alt="Windows beta" src="https://img.shields.io/badge/Windows-beta-orange">
   <a href="https://yap.raj.how"><img alt="Website" src="https://img.shields.io/badge/website-yap.raj.how-ff5a1f"></a>
 </p>
 
@@ -366,3 +367,14 @@ App code is licensed under Apache License 2.0; see [LICENSE](LICENSE) and [NOTIC
 - [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) for the Parakeet speech models.
 - [FluidAudio](https://github.com/FluidInference/FluidAudio) for the Core ML conversions and Swift runtime.
 - [Wispr Flow](https://wisprflow.ai) for showing how good push-to-talk dictation can feel.
+
+### Windows beta
+
+A dictation-first **Windows beta** is now available for testing. It keeps Yap's local, push-to-talk flow in a small Windows tray app.
+
+[Download the latest Windows beta](https://github.com/xrehpicx/yap/releases?q=windows&expanded=true) · [Read the Windows build guide](windows/README.md)
+
+- Hold **Right Alt** to dictate. Use **F9** or **Ctrl+Shift+Space** when Right Alt conflicts with an AltGr keyboard layout.
+- The beta records 16 kHz mono audio and runs Whisper locally. It recommends the smallest model that fits the PC.
+- The first Windows beta is focused on dictation. Mac-only Core ML, MLX, meetings, Ambient, and Apple integrations stay on macOS.
+- A real Windows machine is required for final microphone, keyboard-layout, clipboard, and latency checks.

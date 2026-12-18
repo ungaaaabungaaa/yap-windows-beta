@@ -87,3 +87,17 @@ The last command renders the pill animation, the pill states, the menu bar glyph
 ## Releasing
 
 See [RELEASING.md](RELEASING.md) for the end-to-end packaging, Developer ID signing, Apple notarization, GitHub Release publishing, and local `/Applications/Yap.app` reinstall workflow.
+
+## Windows beta
+
+The Windows beta lives in [`windows/`](windows/). It is a separate native app because the Mac implementation depends on Core Graphics, AVAudioEngine, Core ML, MLX, and Apple Accessibility.
+
+On Windows, install the .NET 8 SDK and run:
+
+```powershell
+dotnet restore windows/Yap.Windows/Yap.Windows.csproj
+dotnet build windows/Yap.Windows/Yap.Windows.csproj -c Release -r win-x64
+dotnet test windows/Yap.Windows.Tests/Yap.Windows.Tests.csproj -c Release
+```
+
+Before opening a Windows PR, read [`windows/AGENTS.md`](windows/AGENTS.md) and [`windows/README.md`](windows/README.md). Separate CI results from real-device results. The real-device pass must include Right Alt and AltGr layouts, F9 and Ctrl+Shift+Space fallback bindings, Escape cancel, double-tap hands-free mode, microphone permission, clipboard restoration, sleep/wake, and measured first-take and warm-take latency.
