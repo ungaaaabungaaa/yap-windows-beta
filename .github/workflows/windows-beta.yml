@@ -12,6 +12,12 @@ on:
         required: false
         default: true
         type: boolean
+  pull_request:
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-beta.yml'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
   push:
     tags:
       - 'windows-v*'
