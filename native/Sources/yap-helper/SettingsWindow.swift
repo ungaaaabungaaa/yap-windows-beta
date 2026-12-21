@@ -101,6 +101,7 @@ final class AppStore: ObservableObject {
         case ambient
         case vibes
         case ai
+        case osmodive
         case resources
         case general
 
@@ -116,6 +117,7 @@ final class AppStore: ObservableObject {
             case .ambient: return "Ambient"
             case .vibes: return "Vibes"
             case .ai: return "Agents"
+            case .osmodive: return "Pilot"
             case .resources: return "Resources"
             case .general: return "General"
             }
@@ -131,6 +133,7 @@ final class AppStore: ObservableObject {
             case .ambient: return "waveform.badge.mic"
             case .vibes: return "waveform.path.ecg"
             case .ai: return "sparkles"
+            case .osmodive: return "cursorarrow.rays"
             case .resources: return "chart.xyaxis.line"
             case .general: return "gearshape"
             }
@@ -144,6 +147,7 @@ final class AppStore: ObservableObject {
             case "ambient": return .ambient
             case "vibes", "vibesLayout", "vibesMood": return .vibes
             case "ai", "skills", "agents": return .ai
+            case "osmodive", "pilot", "dive", "computer-control": return .osmodive
             case "resources", "usage", "performance", "telemetry": return .resources
             case "dictation", "text", "autosend": return .dictation
             case "vocabulary", "replacements", "snippets", "learned": return .vocabulary
@@ -220,6 +224,7 @@ final class AppStore: ObservableObject {
     @Published var vibeLayoutStyle: VibeLayoutStyle =
         UserDefaults.standard.string(forKey: VibeLayoutStyle.storageKey).flatMap(VibeLayoutStyle.init(rawValue:)) ?? .almanac
     let undoManager = UndoManager()
+    let osmoEngine: OsmoEngine
     @Published var config: Config
     @Published var state: DaemonState
     @Published var phaseLabel: String = "Starting…"
@@ -1151,9 +1156,10 @@ final class AppStore: ObservableObject {
         refreshAgentSkills()
     }
 
-    init(config: Config, state: DaemonState) {
+    init(config: Config, state: DaemonState, osmoEngine: OsmoEngine? = nil) {
         self.config = config
         self.state = state
+        self.osmoEngine = osmoEngine ?? MainActor.assumeIsolated { OsmoEngine(config: config.osmoDive) }
         self.showOnboarding = !UserDefaults.standard.bool(forKey: "yap.completedOnboarding")
         reloadHistory()
     }
@@ -4043,10 +4049,22 @@ private struct HomeView: View {
                             )
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
-                            Hero(title: title, subtitle: subtitle, caretColor: status == .off ? .secondary : Palette.accent) {
-                                action.padding(.top, 5)
+                            VStack(spacing: 12) {
+                                Hero(title: title, subtitle: subtitle, caretColor: status == .off ? .secondary : Palette.accent) {
+                                    action.padding(.top, 5)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                if !store.needsPermission {
+                                    HomePilotCard(engine: store.osmoEngine, onOpenSettings: {
+                                        store.selectedSettingsCategory = .osmodive
+                                        store.selectedTab = .settings
+                                    }, compact: false)
+                                    .frame(maxWidth: 440)
+                                    .padding(.horizontal, 24)
+                                    .padding(.bottom, 16)
+                                    .animation(nil, value: title)
+                                }
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                     .animation(.snappy(duration: 0.24), value: showsNotetaker)
@@ -4248,6 +4266,10 @@ private struct HomeLibraryDashboardView: View {
                         VStack(spacing: 8) {
                             HomeRecordComposerCard(store: store, railWidth: railWidth)
                             HomeCompactAmbientBar(store: store)
+                            HomePilotCard(engine: store.osmoEngine) {
+                                store.selectedSettingsCategory = .osmodive
+                                store.selectedTab = .settings
+                            }
                             if store.historyEntries.isEmpty {
                                 Stage {
                                     DictationStage(store: store, scripted: false).transition(.opacity)
@@ -4945,6 +4967,8 @@ private struct PermissionsStage: View {
                 }
             }
 
+            PilotScreenRecordingPermissionRow(engine: store.osmoEngine)
+
             Spacer(minLength: 0)
 
             HStack(spacing: 5) {
@@ -4956,6 +4980,24 @@ private struct PermissionsStage: View {
             .frame(maxWidth: .infinity)
         }
         .padding(12)
+    }
+}
+
+private struct PilotScreenRecordingPermissionRow: View {
+    @ObservedObject var engine: OsmoEngine
+
+    var body: some View {
+        PermissionCard(
+            symbol: "rectangle.dashed.badge.record",
+            title: "Screen Recording",
+            detail: engine.screenRecordingGranted ? "Allowed" : "Optional — reopen after allowing",
+            done: engine.screenRecordingGranted
+        ) {
+            Button(engine.screenRecordingGranted ? "Open…" : "Allow…") {
+                engine.requestScreenRecording()
+            }
+            .buttonStyle(MatteButtonStyle())
+        }
     }
 }
 
@@ -5628,6 +5670,7 @@ private struct SettingsView: View {
         SearchEntry(id: "ambient-agents", sectionID: "ambient", title: "Share rolling 15m context with coding agents", keywords: "agent context recent.md coding agents claude codex share rolling 15 minutes", category: .ambient),
         SearchEntry(id: "meetings-nearby", sectionID: "nearby", title: "Nearby Yappers & Voice ID sync", keywords: "nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms", category: .meetings),
         SearchEntry(id: "ai-skills", sectionID: "ai", title: "Coding agents & Yap Skill", keywords: "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom", category: .ai),
+        SearchEntry(id: "osmodive-control", sectionID: "osmodive", title: "Pilot computer control", keywords: "pilot computer control osmodive proxy api model local ollama lm studio claude codex accessibility screen recording right option", category: .osmodive),
         SearchEntry(id: "resources-timeline", sectionID: "resources", title: "Today’s resource usage timeline", keywords: "resources memory ram cpu usage timeline performance activity footprint peak idle compute history midnight today clear", category: .resources),
         SearchEntry(id: "general-stats", sectionID: "homeHeader", title: "Home stats header style", keywords: "stats summary header layout timeline figures cadence sentence waveform heatmap rhythm telemetry chapters tokens appearance home ribbon", category: .general),
         SearchEntry(id: "vibes-layout", sectionID: "vibesLayout", title: "Voice Vibes layout style", keywords: "vibes mood emotion layout style almanac portrait field instrument journal poster orbit spotlight appearance", category: .vibes),
@@ -5702,6 +5745,7 @@ private struct SettingsView: View {
                                 if ids.contains("lyla") { LylaSettingsSection(store: store).id("lyla") }
                                 if ids.contains("ambient") { ambientSection.id("ambient") }
                                 if ids.contains("ai") { AISettingsSection(store: store).id("ai") }
+                                if ids.contains("osmodive") { OsmoDiveSettingsSection(engine: store.osmoEngine).id("osmodive") }
                                 if ids.contains("resources") { resourceTimelineSection.id("resources") }
                                 if ids.contains("homeHeader") { homeSection.id("homeHeader") }
                                 if ids.contains("vibesLayout") { vibesLayoutSection.id("vibesLayout") }
@@ -5744,6 +5788,8 @@ private struct SettingsView: View {
                                 vibesMoodSection.id("vibesMood")
                             case .ai:
                                 AISettingsSection(store: store).id("ai")
+                            case .osmodive:
+                                OsmoDiveSettingsSection(engine: store.osmoEngine).id("osmodive")
                             case .resources:
                                 resourceTimelineSection.id("resources")
                             case .general:

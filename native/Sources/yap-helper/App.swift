@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let ambientController = AmbientRecordingController()
     private var lylaAssistant: LylaAssistant?
     private var lylaControlEngine: LylaControlEngine?
+    private lazy var osmoEngine: OsmoEngine = MainActor.assumeIsolated { OsmoEngine(config: config.osmoDive) }
+    private var osmoHUD: OsmoDiveHUDController?
+    private var osmoVoiceRecorder: Recorder?
+    private var osmoCaptureGeneration = UUID()
+    private var osmoTranscribeTask: Task<Void, Never>?
     private var ambientSearch: AmbientSearchStream?
     private lazy var meetingSearch = MeetingQuestionSearch { [weak self] in
         guard let self, self.config.meetingQuestionSearch != .off, !self.config.paused,
@@ -645,8 +650,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    private func setupOsmoDive() {
+        MainActor.assumeIsolated {
+            let engine = self.osmoEngine
+            engine.onConfigChanged = { [weak self] next in
+                guard let self else { return }
+                let hotkeyClaimChanged = (self.config.osmoDive.enabled && self.config.osmoDive.hotkeyEnabled)
+                    != (next.enabled && next.hotkeyEnabled)
+                self.config.osmoDive = next
+                self.config.save()
+                self.store?.config = self.config
+                if hotkeyClaimChanged {
+                    self.rebuildHotkeysForCurrentConfig()
+                }
+            }
+            engine.onStartVoiceCapture = { [weak self] in
+                guard let self else { return }
+                guard self.phase.isIdle else {
+                    engine.notifyListeningCancelled()
+                    return
+                }
+                self.osmoTranscribeTask?.cancel()
+                self.osmoTranscribeTask = nil
+                self.osmoCaptureGeneration = UUID()
+                let rec = Recorder()
+                do {
+                    try rec.start()
+                    self.osmoVoiceRecorder = rec
+                    engine.notifyListeningStarted()
+                } catch {
+                    engine.lastError = "Could not start microphone: \(error.localizedDescription)"
+                    engine.notifyListeningCancelled()
+                }
+            }
+            engine.onStopVoiceCapture = { [weak self] in
+                guard let self else { return }
+                guard let rec = self.osmoVoiceRecorder else {
+                    engine.notifyListeningCancelled()
+                    return
+                }
+                self.osmoVoiceRecorder = nil
+                let samples = rec.stop()
+                // Ignore accidental taps shorter than ~200 ms (3200 samples at 16 kHz).
+                guard samples.count >= 3200 else {
+                    engine.notifyListeningCancelled()
+                    return
+                }
+                guard let activeTranscriber = self.transcriber, self.state.modelReady else {
+                    engine.lastError = "Speech model is still loading. Wait a moment or type a command."
+                    engine.notifyListeningCancelled()
+                    return
+                }
+                let captureID = self.osmoCaptureGeneration
+                self.osmoTranscribeTask?.cancel()
+                self.osmoTranscribeTask = Task { @MainActor [weak self] in
+                    do {
+                        let raw = try await activeTranscriber.transcribe(samples)
+                        guard let self, !Task.isCancelled, self.osmoCaptureGeneration == captureID else { return }
+                        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            engine.notifyListeningCancelled()
+                            return
+                        }
+                        engine.runCommand(trimmed)
+                    } catch {
+                        guard let self, !Task.isCancelled, self.osmoCaptureGeneration == captureID else { return }
+                        engine.lastError = "Transcription failed: \(error.localizedDescription)"
+                        engine.notifyListeningCancelled()
+                    }
+                }
+            }
+            engine.onCommandFinished = { [weak self] command, appName, steps, result in
+                guard let self, self.config.history else { return }
+                let stepSummary = steps.isEmpty ? nil : steps.joined(separator: ", ")
+                let appPrefix = appName.isEmpty ? "" : "[\(appName)] "
+                let detail: String
+                if let stepSummary {
+                    detail = "\(appPrefix)\(command) → \(stepSummary)"
+                } else if let result, !result.isEmpty, result != command {
+                    detail = "\(appPrefix)\(command) → \(result)"
+                } else {
+                    detail = "\(appPrefix)\(command)"
+                }
+                _ = History.append(
+                    text: "Pilot: \(detail)",
+                    raw: command,
+                    audioSeconds: 0,
+                    transcribeMs: 0,
+                    delivery: "pilot"
+                )
+                self.store?.reloadHistory()
+            }
+            self.osmoHUD = OsmoDiveHUDController(engine: engine)
+            engine.installMonitors()
+        }
+    }
+
     private func setupStoreAndWindow() {
-        let store = AppStore(config: config, state: state)
+        setupOsmoDive()
+        let store = AppStore(config: config, state: state, osmoEngine: osmoEngine)
         store.onTogglePaused = { [weak self] paused in
             guard let self else { return }
             let previous = self.config.paused
@@ -1233,6 +1335,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
+        // When Pilot owns Right Option, yield readClipboardHotkey so holding Right ⌥ never speaks aloud.
+        if config.osmoDive.enabled && config.osmoDive.hotkeyEnabled
+            && raw.lowercased() == "right_option" {
+            Log.info("config: yielding readClipboardHotkey \"right_option\" to Pilot")
+            return nil
+        }
         do {
             let spec = try HotkeySpec.parse(raw)
             if dictationSpecs.contains(where: { $0.sameKeys(as: spec) }) {
@@ -1349,6 +1457,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         {
             configureLyla()
         }
+        if previous.osmoDive != normalized.osmoDive {
+            MainActor.assumeIsolated {
+                self.osmoEngine.applyConfig(normalized.osmoDive, persist: false)
+            }
+        }
         if persist { config.save() }
         if previous.meetingReminderSync != normalized.meetingReminderSync { configureReminderSync() }
         if previous.hooksEnabled != normalized.hooksEnabled || previous.history != normalized.history {
@@ -1400,32 +1513,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             || previous.meetingNoteHotkey != normalized.meetingNoteHotkey
             || previous.speakImageHotkey != normalized.speakImageHotkey
             || previous.recapHotkey != normalized.recapHotkey
+            || (previous.osmoDive.enabled && previous.osmoDive.hotkeyEnabled) != (normalized.osmoDive.enabled && normalized.osmoDive.hotkeyEnabled)
         {
-            let specs = parseHotkeys(normalized.hotkeys)
-            setHotkeyState(specs)
-            let meetingSpec = parseMeetingHotkey(normalized.meetingHotkey, against: specs)
-            let readClipboardSpec = parseReadClipboardHotkey(
-                normalized.readClipboardHotkey, against: specs, meetingSpec: meetingSpec)
-            let speakImageSpec = parseOptionalHotkey(normalized.speakImageHotkey, name: "speakImageHotkey")
-            let recapSpec = parseOptionalHotkey(normalized.recapHotkey, name: "recapHotkey")
-            let wasRunning = hotkey.isRunning
-            hotkey.stop()
-            hotkey = makeHotkeyMonitor(
-                specs: specs, meetingSpec: meetingSpec, readClipboardSpec: readClipboardSpec,
-                meetingBookmarkSpec: parseOptionalHotkey(normalized.meetingBookmarkHotkey, name: "meetingBookmarkHotkey"),
-                meetingNoteSpec: parseOptionalHotkey(normalized.meetingNoteHotkey, name: "meetingNoteHotkey"),
-                speakImageSpec: speakImageSpec,
-                recapSpec: recapSpec)
-            if let display = speakImageSpec?.displayName {
-                speakImageController.updateShortcutDisplay(display)
-            }
-            if wasRunning && !config.paused && !hotkeySuspended {
-                state.accessibility = AXIsProcessTrusted()
-                state.hotkeyActive = state.accessibility && hotkey.start()
-            }
-            Log.info(
-                "hotkeys changed to \(state.hotkeys.joined(separator: ", ")) (meeting: \(meetingSpec?.description ?? "none"), readClipboard: \(readClipboardSpec?.description ?? "none"), recap: \(recapSpec?.description ?? "none"))"
-            )
+            rebuildHotkeysForCurrentConfig()
         }
 
         if abs(previous.speechRate - normalized.speechRate) > 0.001 {
@@ -1712,6 +1802,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         refresh()
     }
 
+    private func rebuildHotkeysForCurrentConfig() {
+        let specs = parseHotkeys(config.hotkeys)
+        setHotkeyState(specs)
+        let meetingSpec = parseMeetingHotkey(config.meetingHotkey, against: specs)
+        let readClipboardSpec = parseReadClipboardHotkey(
+            config.readClipboardHotkey, against: specs, meetingSpec: meetingSpec)
+        let speakImageSpec = parseOptionalHotkey(config.speakImageHotkey, name: "speakImageHotkey")
+        let recapSpec = parseOptionalHotkey(config.recapHotkey, name: "recapHotkey")
+        let wasRunning = hotkey.isRunning
+        hotkey.stop()
+        hotkey = makeHotkeyMonitor(
+            specs: specs, meetingSpec: meetingSpec, readClipboardSpec: readClipboardSpec,
+            meetingBookmarkSpec: parseOptionalHotkey(config.meetingBookmarkHotkey, name: "meetingBookmarkHotkey"),
+            meetingNoteSpec: parseOptionalHotkey(config.meetingNoteHotkey, name: "meetingNoteHotkey"),
+            speakImageSpec: speakImageSpec,
+            recapSpec: recapSpec)
+        if let display = speakImageSpec?.displayName {
+            speakImageController.updateShortcutDisplay(display)
+        }
+        if wasRunning && !config.paused && !hotkeySuspended {
+            state.accessibility = AXIsProcessTrusted()
+            state.hotkeyActive = state.accessibility && hotkey.start()
+        }
+        Log.info(
+            "hotkeys changed to \(state.hotkeys.joined(separator: ", ")) (meeting: \(meetingSpec?.description ?? "none"), readClipboard: \(readClipboardSpec?.description ?? "none"), recap: \(recapSpec?.description ?? "none"))"
+        )
+    }
+
     private func startHotkey(prompt: Bool = true) {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
         state.accessibility = AXIsProcessTrustedWithOptions(options)
@@ -1720,6 +1838,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             state.hotkeyActive = !config.paused && !hotkeySuspended
             permissionTimer?.invalidate()
             permissionTimer = nil
+            MainActor.assumeIsolated {
+                self.osmoEngine.refreshPermissions()
+                self.osmoEngine.installMonitors()
+            }
             return
         }
 
@@ -1734,6 +1856,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             Log.info("Accessibility granted; " + (self.config.paused ? "Yap is off" : "hotkey \(self.state.hotkey) is active"))
             self.state.accessibility = true
             self.state.hotkeyActive = !self.config.paused && !self.hotkeySuspended
+            MainActor.assumeIsolated {
+                self.osmoEngine.refreshPermissions()
+                self.osmoEngine.installMonitors()
+            }
             self.refresh()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -3718,6 +3844,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self?.setPaused(!isOn)
         }
         menu.addItem(toggle)
+
+        let osmoToggle = NSMenuItem()
+        osmoToggle.view = MenuSwitchRow(title: "Pilot", isOn: config.osmoDive.enabled) { [weak self] isOn in
+            guard let self else { return }
+            MainActor.assumeIsolated {
+                self.osmoEngine.setEnabled(isOn)
+            }
+        }
+        menu.addItem(osmoToggle)
 
         let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         menu.addItem(status)

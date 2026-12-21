@@ -428,6 +428,8 @@ struct Config: Codable, Equatable {
     /// Optional user-configured custom URL schemes allowed in meeting agent panel links
     /// (beyond the default safe set: `https`, `http`, `mailto`). E.g. `["linear", "obsidian", "slack"]`.
     var allowedAgentURLSchemes: [String] = []
+    /// OsmoDive voice/text computer-use agent configuration.
+    var osmoDive = OsmoDiveConfig()
 
     init() {}
 
@@ -569,6 +571,7 @@ struct Config: Codable, Equatable {
         allowedAgentURLSchemes = decode([String].self, forKey: .allowedAgentURLSchemes, default: allowedAgentURLSchemes)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
+        osmoDive = decode(OsmoDiveConfig.self, forKey: .osmoDive, default: osmoDive)
     }
 
     /// The name other Macs see: the configured one, or the macOS user's first name.

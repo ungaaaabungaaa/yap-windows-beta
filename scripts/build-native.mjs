@@ -238,6 +238,8 @@ writeFileSync(
   <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Yap adds a meeting's scheduled events to Calendar when you click Add to Calendar. Yap can only add events, it cannot read your calendar.</string>
   <key>NSRemindersUsageDescription</key><string>Yap adds selected meeting tasks to your default list. If enabled, Yap automatically adds your tasks and reads and updates completion for linked reminders. Your account may sync this list.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Yap captures system meeting audio alongside your microphone to separate you from remote speakers on this Mac.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Yap captures a single window or screen image only when Pilot Look at pictures is enabled and a command needs to see the screen. Images are never saved to disk.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Yap uses on-device speech recognition as a fallback when needed.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Yap finds your other Macs running Yap nearby so you can sync Voice IDs and record one meeting with several microphones, end-to-end encrypted, and syncs with Yap on your paired iPhone. Everything stays on your local network.</string>
   <key>NSBonjourServices</key><array><string>_yap-meeting._tcp</string><string>_yap-sync._tcp</string></array>
 </dict>
